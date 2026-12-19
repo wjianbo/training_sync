@@ -6,7 +6,7 @@ A read-only Garmin Connect exporter that keeps activity summaries outside the pu
 
 ## Data
 
-A rolling 90-calendar-day activity snapshot, including all activity types: distance, durations, average and max heart rate, speed, running cadence, training effects/load, VO₂ max and elevation when Garmin provides them. Null means unavailable. Distances/elevation are metres, durations seconds, speed m/s and heart rate bpm. No GPS, activity names, or profile data. Sleep, HRV and recovery data are not implemented yet.
+A rolling 90-calendar-day activity snapshot, including all activity types: distance, durations, average and max heart rate, speed, running cadence, training effects/load, VO₂ max and elevation when Garmin provides them. Null means unavailable. Distances/elevation are metres, durations seconds, speed m/s and heart rate bpm. No GPS, activity names, or profile data. A separate `data/health.json` snapshot includes nightly HRV (ms), sleep duration/stages (seconds) and score, resting heart rate (bpm), and the latest available Garmin training-readiness snapshot with recovery time in minutes. First sync looks back 7 days; later runs refresh 3 days, retaining up to 90 calendar days. Each metric has a fetch status; missing data stays null and prior values may be retained on incomplete requests. Recovery is as of the Garmin observation, not a live countdown. Standalone device-generated Daily Suggested Workouts do not have a verified Connect endpoint; manually reported suggestions may be stored separately in the private `data/daily_suggestions.json`, never overwritten by the sync.
 
 ## Set up GitHub Actions
 
@@ -16,7 +16,7 @@ A rolling 90-calendar-day activity snapshot, including all activity types: dista
    - `TRAINING_DATA_REPOSITORY`: destination in `owner/repo` format.
    - `TRAINING_DATA_DEPLOY_KEY`: the dedicated SSH private key.
    - `GARMIN_SECRET_STRING`: existing Garmin Garth session token. Do not commit or print it.
-4. Run **Sync private Garmin training** manually from Actions on the trusted `main` branch. Verify the resulting `data/activities.json` in the private repository.
+4. Run **Sync private Garmin training** manually from Actions on the trusted `main` branch. Verify the resulting `data/activities.json` and `data/health.json` in the private repository.
 5. The daily schedule is active by default at 21:37 UTC (06:37 JST the next day); GitHub can delay scheduled runs. Set Actions repository variable `ENABLE_DAILY_SYNC` to `false` to pause scheduled execution while keeping manual runs available.
 
 Destination visibility is checked without authentication before checkout and again before push; a non-404 is refused. A successful deploy-key checkout is required as a separate check. This does not prevent an owner from later changing the destination to public. Do not change the destination visibility. No personal data is intentionally logged, published as an artifact, or written to the source checkout. Restrict write access to the source repository and review every workflow or dependency change before merging; trusted workflows can access configured secrets. The public runner necessarily handles data transiently. Use a local runner instead if that is unacceptable.
@@ -29,7 +29,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 python -m unittest -v
 # Set GARMIN_SECRET_STRING securely in the environment first.
-python sync_training.py --output /path/to/private-directory/activities.json
+python sync_training.py --output /path/to/private-directory/activities.json --health-output /path/to/private-directory/health.json
 ```
 
 Garth has been deprecated; existing valid OAuth sessions may continue to work, but new logins and future API compatibility are not guaranteed. Live validation is required. Never log authentication errors verbosely in public CI.
