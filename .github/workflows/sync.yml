@@ -1,9 +1,6 @@
 name: Sync private Garmin training
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/sync.yml']
   schedule:
     - cron: '37 21 * * *' # 06:37 JST
 
@@ -16,7 +13,7 @@ concurrency:
 
 jobs:
   sync:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Verify resting heart rate sync') || (github.event_name == 'schedule' && vars.ENABLE_DAILY_SYNC != 'false'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ENABLE_DAILY_SYNC != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
