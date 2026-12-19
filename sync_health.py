@@ -48,7 +48,9 @@ def sleep(payload):
             "score": num(overall.get("value"))}
 
 def resting_heart_rate(payload):
-    return {"bpm": num(obj(payload).get("restingHeartRate"))}
+    return {"bpm": num(obj(payload).get("restingHeartRate")),
+            "weekly_avg_bpm": num(obj(payload).get("lastSevenDaysAvgRestingHeartRate")),
+            "source": "daily_heart_rate"}
 
 def recovery(payload, date):
     rows = payload if isinstance(payload, list) else [payload]
@@ -103,7 +105,7 @@ def collect_health(fetch, username, today, previous=None):
         date = dt.date.fromisoformat(row["date"])
         if cutoff <= date <= today:
             existing[row["date"]] = row
-    days = INITIAL_DAYS if not existing else REFRESH_DAYS
+    days = INITIAL_DAYS if not existing or obj(previous).get("schema_version") != 2 else REFRESH_DAYS
     # Keep prior days; refresh recent dates to allow late watch uploads.
     end = today.isoformat()
     floor = today - dt.timedelta(days=days - 1)
@@ -114,12 +116,13 @@ def collect_health(fetch, username, today, previous=None):
         key = date.isoformat()
         row = existing.get(key, {"date": key})
         status = dict(obj(row.get("status")))
+        sleep_rhr = None
         specs = {
             "hrv": (f"/hrv-service/hrv/{key}", {}, hrv),
             "sleep": (f"/wellness-service/wellness/dailySleepData/{ident}" if ident else None,
                       {"date": key, "nonSleepBufferMinutes": 60}, sleep),
-            "resting_heart_rate": (f"/usersummary-service/usersummary/daily/{ident}" if ident else None,
-                                   {"calendarDate": key}, resting_heart_rate),
+            "resting_heart_rate": (f"/wellness-service/wellness/dailyHeartRate/{ident}" if ident else None,
+                                   {"date": key}, resting_heart_rate),
             "recovery": (f"/metrics-service/metrics/trainingreadiness/{key}", {},
                          lambda v: recovery(v, key)),
         }
@@ -129,7 +132,10 @@ def collect_health(fetch, username, today, previous=None):
                 status[group] = "rate_limited" if blocked else "profile_unavailable"
                 continue
             try:
-                value = parser(fetch(path, params))
+                payload = fetch(path, params)
+                if group == "sleep":
+                    sleep_rhr = num(obj(payload).get("restingHeartRate"))
+                value = parser(payload)
                 if has_values(group, value):
                     row[group] = value
                     status[group] = "ok"
@@ -138,9 +144,12 @@ def collect_health(fetch, username, today, previous=None):
             except Exception as error:
                 status[group] = error_status(error)
                 blocked = status[group] == "http_429"
+            if group == "resting_heart_rate" and status[group] != "ok" and sleep_rhr is not None:
+                row[group] = {"bpm": sleep_rhr, "weekly_avg_bpm": None, "source": "daily_sleep"}
+                status[group] = "ok"
             # Retain an earlier successful snapshot on incomplete requests.
         row["status"] = status
         existing[key] = row
-    return {"schema_version": 1, "date": end, "window_days": WINDOW,
+    return {"schema_version": 2, "date": end, "window_days": WINDOW,
             "daily_suggested_workout": {"status": "manual_only", "source": "device"},
             "days": [existing[k] for k in sorted(existing)]}
