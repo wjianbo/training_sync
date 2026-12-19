@@ -229,3 +229,6 @@ __marimo__/
 *.pem
 *.key
 activities.json
+
+health.json
+daily_suggestions.json
