@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from sync_health import collect_health
 
 FIELDS = ("activityId", "startTimeLocal", "distance", "duration", "movingDuration",
           "averageHR", "maxHR", "averageSpeed",
@@ -82,9 +83,13 @@ def write_snapshot(path, data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, help="Path outside the public code checkout")
+    parser.add_argument("--health-output", help="Optional daily recovery snapshot outside the source checkout")
     args = parser.parse_args()
     try:
         path = output_path(args.output)
+        health_path = output_path(args.health_output) if args.health_output else None
+        if health_path == path:
+            raise ValueError("Output paths must differ")
     except ValueError:
         parser.error("Output must be outside the public code checkout")
     os.environ["GARTH_TELEMETRY_ENABLED"] = "false"
@@ -104,6 +109,16 @@ def main():
                 def fetch(start, limit):
                     return garth.connectapi(ENDPOINT, params={"start": start, "limit": limit})
                 activities = collect(fetch, today)
+                if health_path:
+                    previous = json.loads(health_path.read_text()) if health_path.exists() else None
+                    try:
+                        username = garth.client.username
+                    except Exception:
+                        username = None
+                    health = collect_health(lambda p, params: garth.connectapi(p, params=params),
+                                            username, today, previous)
+        if health_path:
+            write_snapshot(health_path, health)
         write_snapshot(path, {
             "schema_version": 1, "date": today.isoformat(), "window_days": DAYS,
             "activities": activities})
