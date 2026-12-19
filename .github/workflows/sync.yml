@@ -1,6 +1,9 @@
 name: Sync private Garmin training
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sync.yml']
   schedule:
     - cron: '37 21 * * *' # 06:37 JST
 
@@ -13,7 +16,7 @@ concurrency:
 
 jobs:
   sync:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ENABLE_DAILY_SYNC != 'false')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Verify expanded recovery sync') || (github.event_name == 'schedule' && vars.ENABLE_DAILY_SYNC != 'false'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -51,18 +54,18 @@ jobs:
       - name: Write private snapshot
         env:
           GARMIN_SECRET_STRING: ${{ secrets.GARMIN_SECRET_STRING }}
-        run: python source/sync_training.py --output private-data/data/activities.json
+        run: python source/sync_training.py --output private-data/data/activities.json --health-output private-data/data/health.json
       - name: Publish only to private destination
         run: |
           bash source/check_destination.sh
           cd private-data
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- data/activities.json
+          git add -- data/activities.json data/health.json
           if git diff --cached --quiet; then
             echo "Snapshot unchanged"
           else
-            test "$(git diff --cached --name-only)" = "data/activities.json"
+            test -z "$(git diff --cached --name-only | grep -v -x -e data/activities.json -e data/health.json)"
             git commit --quiet -m "Update private training snapshot"
             git push --quiet origin HEAD:main
             echo "Private snapshot synchronized"
