@@ -8,7 +8,7 @@ def fake(path, params):
         return {"hrvSummary": {"lastNightAvg": 42, "weeklyAvg": 43, "status":"BALANCED", "userProfilePK": 123}}
     if "dailySleepData" in path:
         return {"dailySleepDTO":{"sleepTimeSeconds": 25000, "sleepScores":{"overall":{"value":83}}, "userNote":"private"}}
-    if "usersummary" in path:
+    if "dailyHeartRate" in path:
         return {"restingHeartRate":50, "displayName":"private"}
     return [{"recoveryTime":120, "timestamp":"2020-01-20T09:00:00Z", "score":70, "deviceId":123}]
 
@@ -50,9 +50,19 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(result["days"][-1]["status"]["sleep"],"rate_limited")
         self.assertIsNone(result["days"][-1]["sleep"])
     def test_date_window(self):
-        old={"days":[{"date":"2019-01-01"},{"date":"2020-01-15"}]}
+        old={"schema_version":2,"days":[{"date":"2019-01-01"},{"date":"2020-01-15"}]}
         result=collect_health(fake,"private",TODAY,old)
         self.assertEqual([r["date"] for r in result["days"]],["2020-01-15","2020-01-18","2020-01-19","2020-01-20"])
+    def test_sleep_rhr_fallback(self):
+        def fallback(p,q):
+            if "dailyHeartRate" in p:
+                return {}
+            if "dailySleepData" in p:
+                return {"restingHeartRate":51,"dailySleepDTO":{"sleepTimeSeconds":24000}}
+            return fake(p,q)
+        r=collect_health(fallback,"private",TODAY)["days"][-1]
+        self.assertEqual(r["resting_heart_rate"]["bpm"],51)
+        self.assertEqual(r["resting_heart_rate"]["source"],"daily_sleep")
     def test_no_false_zero(self):
         self.assertIsNone(hrv({})["overnight_avg_ms"])
         self.assertIsNone(sleep({})["score"])
