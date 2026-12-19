@@ -1,6 +1,9 @@
 name: Sync private Garmin training
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sync.yml']
   schedule:
     - cron: '37 21 * * *' # 06:37 JST; enable only after successful manual sync
 
@@ -13,7 +16,7 @@ concurrency:
 
 jobs:
   sync:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ENABLE_DAILY_SYNC == 'true')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Trigger first private data sync') || (github.event_name == 'schedule' && vars.ENABLE_DAILY_SYNC == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
