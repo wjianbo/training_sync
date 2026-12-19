@@ -17,7 +17,7 @@ A rolling 90-calendar-day activity snapshot, including all activity types: dista
    - `TRAINING_DATA_DEPLOY_KEY`: the dedicated SSH private key.
    - `GARMIN_SECRET_STRING`: existing Garmin Garth session token. Do not commit or print it.
 4. Run **Sync private Garmin training** manually from Actions on the trusted `main` branch. Verify the resulting `data/activities.json` in the private repository.
-5. Only after verification, set Actions repository variable `ENABLE_DAILY_SYNC` to `true`. The schedule is 21:37 UTC (06:37 JST the next day); GitHub can delay scheduled runs.
+5. The daily schedule is active by default at 21:37 UTC (06:37 JST the next day); GitHub can delay scheduled runs. Set Actions repository variable `ENABLE_DAILY_SYNC` to `false` to pause scheduled execution while keeping manual runs available.
 
 Destination visibility is checked without authentication before checkout and again before push; a non-404 is refused. A successful deploy-key checkout is required as a separate check. This does not prevent an owner from later changing the destination to public. Do not change the destination visibility. No personal data is intentionally logged, published as an artifact, or written to the source checkout. Restrict write access to the source repository and review every workflow or dependency change before merging; trusted workflows can access configured secrets. The public runner necessarily handles data transiently. Use a local runner instead if that is unacceptable.
 
