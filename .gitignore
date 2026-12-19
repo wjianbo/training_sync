@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Private training data and credentials
+/data/
+/private-data/
+.garth/
+*.pem
+*.key
+activities.json
