@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   sync:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Verify expanded recovery sync') || (github.event_name == 'schedule' && vars.ENABLE_DAILY_SYNC != 'false'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Verify resting heart rate sync') || (github.event_name == 'schedule' && vars.ENABLE_DAILY_SYNC != 'false'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
