@@ -1,0 +1,118 @@
+"""Read-only Garmin activity summaries for a private training repository."""
+import argparse
+import contextlib
+import datetime as dt
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+FIELDS = ("activityId", "startTimeLocal", "distance", "duration", "movingDuration",
+          "averageHR", "maxHR", "averageSpeed",
+          "averageRunningCadenceInStepsPerMinute", "aerobicTrainingEffect",
+          "anaerobicTrainingEffect", "activityTrainingLoad", "vO2MaxValue",
+          "elevationGain")
+ENDPOINT = "/activitylist-service/activities/search/activities"
+DAYS = 90
+SOURCE_ROOT = Path(__file__).resolve().parent
+
+def output_path(value):
+    path = Path(value).expanduser().resolve()
+    if path == SOURCE_ROOT or SOURCE_ROOT in path.parents:
+        raise ValueError("Output must be outside the public source checkout")
+    return path
+
+def normalize(activity):
+    record = {}
+    for key in FIELDS:
+        value = activity.get(key)
+        if key == "startTimeLocal":
+            record[key] = value if isinstance(value, str) else None
+        elif key == "activityId":
+            if not isinstance(value, (int, str)) or isinstance(value, bool) or not str(value).isdigit():
+                raise ValueError("Invalid activity ID")
+            record[key] = str(value)
+        else:
+            record[key] = value if type(value) in (int, float) else None
+    activity_type = (activity.get("activityType") or {}).get("typeKey")
+    record["activity_type"] = activity_type if isinstance(activity_type, str) else None
+    return record
+
+def collect(fetch, today, days=DAYS):
+    cutoff = today - dt.timedelta(days=days - 1)
+    records = {}
+    seen_pages = set()
+    for start in range(0, 10000, 100):
+        batch = fetch(start, 100)
+        if not isinstance(batch, list) or len(batch) > 100:
+            raise ValueError("Unexpected Garmin response")
+        if not batch:
+            break
+        page = tuple(str(a.get("activityId")) for a in batch)
+        if page in seen_pages:
+            raise ValueError("Repeated activity page")
+        seen_pages.add(page)
+        oldest = today
+        for activity in batch:
+            record = normalize(activity)
+            date = dt.date.fromisoformat(record["startTimeLocal"][:10])
+            oldest = min(oldest, date)
+            if cutoff <= date <= today:
+                records[record["activityId"]] = record
+        if oldest < cutoff or len(batch) < 100:
+            break
+    else:
+        raise ValueError("Pagination limit reached")
+    return sorted(records.values(), key=lambda a: (a["startTimeLocal"], a["activityId"]))
+
+def write_snapshot(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".training-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True, help="Path outside the public code checkout")
+    args = parser.parse_args()
+    try:
+        path = output_path(args.output)
+    except ValueError:
+        parser.error("Output must be outside the public code checkout")
+    os.environ["GARTH_TELEMETRY_ENABLED"] = "false"
+    secret = os.environ.get("GARMIN_SECRET_STRING")
+    if not secret:
+        print("GARMIN_SECRET_STRING is missing.", file=sys.stderr)
+        return 1
+    try:
+        import logging
+        logging.disable(logging.CRITICAL)
+        # Third-party library output must not enter public CI logs.
+        with open(os.devnull, "w", encoding="utf-8") as sink:
+            with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+                import garth
+                garth.client.loads(secret)
+                today = dt.datetime.now(ZoneInfo("Asia/Tokyo")).date()
+                def fetch(start, limit):
+                    return garth.connectapi(ENDPOINT, params={"start": start, "limit": limit})
+                activities = collect(fetch, today)
+        write_snapshot(path, {
+            "schema_version": 1, "date": today.isoformat(), "window_days": DAYS,
+            "activities": activities})
+    except Exception as error:
+        # Never print API responses, headers, credentials, or tracebacks in CI.
+        print(f"Garmin export failed ({type(error).__name__}). No snapshot replaced.", file=sys.stderr)
+        return 1
+    print("Private snapshot written.")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
