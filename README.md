@@ -15,9 +15,20 @@ A rolling 90-calendar-day activity snapshot, including all activity types: dista
 3. In this code repository, add Actions repository secrets:
    - `TRAINING_DATA_REPOSITORY`: destination in `owner/repo` format.
    - `TRAINING_DATA_DEPLOY_KEY`: the dedicated SSH private key.
-   - `GARMIN_SECRET_STRING`: existing Garmin Garth session token. Do not commit or print it.
-4. Run **Sync private Garmin training** manually from Actions on the trusted `main` branch. Verify the resulting `data/activities.json` and `data/health.json` in the private repository.
-5. Scheduled runs are temporarily paused because Garmin repeatedly returned HTTP 429 when refreshing the legacy Garth OAuth session. Manual dispatch is retained for controlled verification after recovery or authentication migration. Previously the schedule ran at 06:37 JST with a conditional 18:17 JST fallback. Garmin HTTP 429 or authentication failures stop the current run without publishing new snapshots; do not repeatedly retry rate-limited requests. Set Actions repository variable `ENABLE_DAILY_SYNC` to `false` to pause scheduled execution while keeping manual runs available.
+   - `GARMIN_SESSION_KEY`: independent encryption key, set by the local setup command below. Do not commit or print it.
+4. Authenticate locally (not in GitHub Actions). Install Python 3.12+ and GitHub CLI, run `gh auth login` if needed, then run in the public source checkout:
+
+   ```sh
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   python setup_session.py --code-repo OWNER/CODE_REPO --data-repo OWNER/PRIVATE_REPO
+   ```
+
+   Replace the two repository names. The script asks for Garmin credentials/MFA locally, commits only encrypted DI tokens to `state/garmin_session.enc` in the private repository, and sets the independent encryption key as an Actions secret. It checks destination privacy, never writes plaintext tokens to disk, and does not trigger sync. Keep schedules paused during setup or reauthentication; if either GitHub write fails, do not run sync until setup completes. The old `GARMIN_SECRET_STRING` is no longer used; remove it after validation.
+
+5. Run **Sync private Garmin training** manually from Actions on the trusted `main` branch. Verify the resulting `data/activities.json` and `data/health.json` in the private repository.
+6. Scheduled runs remain paused pending a successful live verification of the new session. Manual dispatch is retained for controlled verification. Previously the schedule ran at 06:37 JST with a conditional 18:17 JST fallback. Garmin HTTP 429 or authentication failures stop the current run without publishing new snapshots; an already-rotated encrypted session may still be committed to preserve it; do not repeatedly retry rate-limited requests. Set Actions repository variable `ENABLE_DAILY_SYNC` to `false` to pause scheduled execution while keeping manual runs available.
 
 Destination visibility is checked with the public source's read-only built-in Actions token before checkout and again before push. A known unrelated public repository must return HTTP 200 and the destination must return HTTP 404; all other results or transport failures stop the sync. This avoids shared unauthenticated API limits while preserving the fail-closed check. HTTP status codes alone are logged for diagnosis. A successful deploy-key checkout is required as a separate check. This does not prevent an owner from later changing the destination to public. Do not change the destination visibility. No personal data is intentionally logged, published as an artifact, or written to the source checkout. Restrict write access to the source repository and review every workflow or dependency change before merging; trusted workflows can access configured secrets. The public runner necessarily handles data transiently. Use a local runner instead if that is unacceptable.
 
@@ -28,10 +39,11 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 python -m unittest -v
-# Set GARMIN_SECRET_STRING securely in the environment first.
-python sync_training.py --output /path/to/private-directory/activities.json --health-output /path/to/private-directory/health.json
+# For advanced local use, supply GARMIN_SESSION_KEY securely in the environment.
+python sync_training.py --output /path/to/private-directory/activities.json --health-output /path/to/private-directory/health.json --session /path/to/private-directory/state/garmin_session.enc
 ```
 
-Garth has been deprecated; existing valid OAuth sessions may continue to work, but new logins and future API compatibility are not guaranteed. Live validation is required. Authentication failures log only a fixed processing stage, exception class and HTTP status; never log raw authentication errors in public CI.
+The pinned python-garminconnect client uses DI tokens; legacy Garth sessions are incompatible. The exporter decrypts the session only in memory, and atomically encrypts any usable rotated tokens even if a subsequent data fetch fails. GitHub Actions commits the encrypted state even on export failure, but does not stage failed data exports. The ciphertext is not safe if both it and the encryption key are compromised; keep the destination private and restrict source write access. A failed push or runner termination may lose a newly rotated session; reauthenticate locally if needed. Live validation is required. Authentication failures log only a fixed processing stage, exception class and HTTP status; never log raw authentication errors in public CI.
 
 MIT license.
+
