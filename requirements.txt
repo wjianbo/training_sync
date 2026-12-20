@@ -1,1 +1,2 @@
-garth==0.8.0
+garminconnect==0.3.21
+cryptography==46.0.3
