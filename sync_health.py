@@ -87,6 +87,10 @@ def has_values(group, value):
 
 def error_status(error):
     # Never serialize an exception, response, URL, or account identifier.
+    if type(error).__name__ == "GarminConnectTooManyRequestsError":
+        return "http_429"
+    if type(error).__name__ == "GarminConnectAuthenticationError":
+        return "http_401"
     response = getattr(error, "response", None)
     status = getattr(response, "status_code", None)
     if status is None:
@@ -153,3 +157,4 @@ def collect_health(fetch, username, today, previous=None):
     return {"schema_version": 2, "date": end, "window_days": WINDOW,
             "daily_suggested_workout": {"status": "manual_only", "source": "device"},
             "days": [existing[k] for k in sorted(existing)]}
+
