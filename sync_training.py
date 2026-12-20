@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from sync_health import collect_health
+from sync_health import collect_health, error_status
 
 FIELDS = ("activityId", "startTimeLocal", "distance", "duration", "movingDuration",
           "averageHR", "maxHR", "averageSpeed",
@@ -97,6 +97,7 @@ def main():
     if not secret:
         print("GARMIN_SECRET_STRING is missing.", file=sys.stderr)
         return 1
+    stage = 'initialize'
     try:
         import logging
         logging.disable(logging.CRITICAL)
@@ -104,12 +105,18 @@ def main():
         with open(os.devnull, "w", encoding="utf-8") as sink:
             with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
                 import garth
+                stage = 'load_session'
                 garth.client.loads(secret)
+                if garth.client.oauth2_token is None or garth.client.oauth2_token.expired:
+                    stage = 'refresh_session'
+                    garth.client.refresh_oauth2()
+                stage = 'activities'
                 today = dt.datetime.now(ZoneInfo("Asia/Tokyo")).date()
                 def fetch(start, limit):
                     return garth.connectapi(ENDPOINT, params={"start": start, "limit": limit})
                 activities = collect(fetch, today)
                 if health_path:
+                    stage = 'health'
                     previous = json.loads(health_path.read_text()) if health_path.exists() else None
                     try:
                         username = garth.client.username
@@ -117,6 +124,7 @@ def main():
                         username = None
                     health = collect_health(lambda p, params: garth.connectapi(p, params=params),
                                             username, today, previous)
+        stage = 'write_snapshot'
         if health_path:
             write_snapshot(health_path, health)
         write_snapshot(path, {
@@ -124,7 +132,7 @@ def main():
             "activities": activities})
     except Exception as error:
         # Never print API responses, headers, credentials, or tracebacks in CI.
-        print(f"Garmin export failed ({type(error).__name__}). No snapshot replaced.", file=sys.stderr)
+        print(f"Garmin export failed at {stage} ({type(error).__name__}, {error_status(error)}). No snapshot replaced.", file=sys.stderr)
         return 1
     print("Private snapshot written.")
     return 0
