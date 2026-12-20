@@ -1,9 +1,7 @@
 name: Sync private Garmin training
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '37 21 * * *' # 06:37 JST
-    - cron: '17 9 * * *' # 18:17 JST, fallback only when today's snapshots are missing
+  # Scheduled requests paused while Garmin legacy OAuth refresh is rate-limited.
 
 permissions:
   contents: read
