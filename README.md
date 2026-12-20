@@ -17,7 +17,7 @@ A rolling 90-calendar-day activity snapshot, including all activity types: dista
    - `TRAINING_DATA_DEPLOY_KEY`: the dedicated SSH private key.
    - `GARMIN_SECRET_STRING`: existing Garmin Garth session token. Do not commit or print it.
 4. Run **Sync private Garmin training** manually from Actions on the trusted `main` branch. Verify the resulting `data/activities.json` and `data/health.json` in the private repository.
-5. The daily schedule is active by default at 21:37 UTC (06:37 JST the next day); GitHub can delay scheduled runs. Set Actions repository variable `ENABLE_DAILY_SYNC` to `false` to pause scheduled execution while keeping manual runs available.
+5. The daily schedule is active by default at 21:37 UTC (06:37 JST the next day); a second schedule at 09:17 UTC (18:17 JST) only calls Garmin when either daily snapshot is missing or stale. GitHub can delay scheduled runs. Garmin HTTP 429 or authentication failures stop the current run without publishing new snapshots; do not repeatedly retry rate-limited requests. Set Actions repository variable `ENABLE_DAILY_SYNC` to `false` to pause scheduled execution while keeping manual runs available.
 
 Destination visibility is checked with the public source's read-only built-in Actions token before checkout and again before push. A known unrelated public repository must return HTTP 200 and the destination must return HTTP 404; all other results or transport failures stop the sync. This avoids shared unauthenticated API limits while preserving the fail-closed check. HTTP status codes alone are logged for diagnosis. A successful deploy-key checkout is required as a separate check. This does not prevent an owner from later changing the destination to public. Do not change the destination visibility. No personal data is intentionally logged, published as an artifact, or written to the source checkout. Restrict write access to the source repository and review every workflow or dependency change before merging; trusted workflows can access configured secrets. The public runner necessarily handles data transiently. Use a local runner instead if that is unacceptable.
 
@@ -32,6 +32,6 @@ python -m unittest -v
 python sync_training.py --output /path/to/private-directory/activities.json --health-output /path/to/private-directory/health.json
 ```
 
-Garth has been deprecated; existing valid OAuth sessions may continue to work, but new logins and future API compatibility are not guaranteed. Live validation is required. Never log authentication errors verbosely in public CI.
+Garth has been deprecated; existing valid OAuth sessions may continue to work, but new logins and future API compatibility are not guaranteed. Live validation is required. Authentication failures log only a fixed processing stage, exception class and HTTP status; never log raw authentication errors in public CI.
 
 MIT license.
