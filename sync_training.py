@@ -84,46 +84,50 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, help="Path outside the public code checkout")
     parser.add_argument("--health-output", help="Optional daily recovery snapshot outside the source checkout")
+    parser.add_argument("--session", required=True, help="Encrypted DI session outside source checkout")
     args = parser.parse_args()
     try:
         path = output_path(args.output)
         health_path = output_path(args.health_output) if args.health_output else None
-        if health_path == path:
+        session_path = output_path(args.session)
+        if len({p for p in (path, health_path, session_path) if p is not None}) != (3 if health_path else 2):
             raise ValueError("Output paths must differ")
     except ValueError:
         parser.error("Output must be outside the public code checkout")
-    os.environ["GARTH_TELEMETRY_ENABLED"] = "false"
-    secret = os.environ.get("GARMIN_SECRET_STRING")
+    secret = os.environ.get("GARMIN_SESSION_KEY")
     if not secret:
-        print("GARMIN_SECRET_STRING is missing.", file=sys.stderr)
+        print("GARMIN_SESSION_KEY is missing.", file=sys.stderr)
         return 1
-    stage = 'initialize'
+    stage = "initialize"
     try:
         import logging
         logging.disable(logging.CRITICAL)
-        # Third-party library output must not enter public CI logs.
         with open(os.devnull, "w", encoding="utf-8") as sink:
             with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-                import garth
-                stage = 'load_session'
-                garth.client.loads(secret)
-                if garth.client.oauth2_token is None or garth.client.oauth2_token.expired:
-                    stage = 'refresh_session'
-                    garth.client.refresh_oauth2()
-                stage = 'activities'
-                today = dt.datetime.now(ZoneInfo("Asia/Tokyo")).date()
-                def fetch(start, limit):
-                    return garth.connectapi(ENDPOINT, params={"start": start, "limit": limit})
-                activities = collect(fetch, today)
-                if health_path:
-                    stage = 'health'
-                    previous = json.loads(health_path.read_text()) if health_path.exists() else None
-                    try:
-                        username = garth.client.username
-                    except Exception:
-                        username = None
-                    health = collect_health(lambda p, params: garth.connectapi(p, params=params),
-                                            username, today, previous)
+                from garmin_session import session
+                stage = "load_session"
+                with session(session_path, secret.encode()) as garmin:
+                    stage = "activities"
+                    today = dt.datetime.now(ZoneInfo("Asia/Tokyo")).date()
+                    def fetch(start, limit):
+                        return garmin.connectapi(ENDPOINT, params={"start": start, "limit": limit})
+                    activities = collect(fetch, today)
+                    if health_path:
+                        stage = "health"
+                        previous = json.loads(health_path.read_text()) if health_path.exists() else None
+                        blocked = []
+                        def health_fetch(p, params):
+                            if blocked:
+                                raise blocked[0]
+                            try:
+                                return garmin.connectapi(p, params=params)
+                            except Exception as error:
+                                if error_status(error) in ("http_401", "http_429"):
+                                    blocked.append(error)
+                                raise
+                        health = collect_health(health_fetch, garmin.display_name, today, previous)
+                        if blocked:
+                            raise blocked[0]
         stage = 'write_snapshot'
         if health_path:
             write_snapshot(health_path, health)
@@ -139,3 +143,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
