@@ -1,7 +1,7 @@
 name: Sync private Garmin training
 on:
   workflow_dispatch:
-  # Scheduled requests paused while Garmin legacy OAuth refresh is rate-limited.
+  # Scheduled requests paused pending validation of the new Garmin DI session.
 
 permissions:
   contents: read
@@ -26,19 +26,19 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - name: Test with synthetic fixtures
-        working-directory: source
-        run: python -m unittest -v
       - name: Install pinned Garmin client
         working-directory: source
         run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Test with synthetic fixtures
+        working-directory: source
+        run: python -m unittest -v
       - name: Check destination and required credentials
         env:
           VISIBILITY_TOKEN: ${{ github.token }}
           DEPLOY_KEY: ${{ secrets.TRAINING_DATA_DEPLOY_KEY }}
-          GARMIN_SECRET_STRING: ${{ secrets.GARMIN_SECRET_STRING }}
+          GARMIN_SESSION_KEY: ${{ secrets.GARMIN_SESSION_KEY }}
         run: |
-          test -n "$DEPLOY_KEY" && test -n "$GARMIN_SECRET_STRING" || { echo "Missing sync credentials"; exit 1; }
+          test -n "$DEPLOY_KEY" && test -n "$GARMIN_SESSION_KEY" || { echo "Missing sync credentials"; exit 1; }
           bash source/check_destination.sh
       - name: Checkout private destination
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -59,25 +59,37 @@ jobs:
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
       - name: Write private snapshot
+        id: export
+        continue-on-error: true
         if: steps.freshness.outputs.needed == 'true'
         env:
-          GARMIN_SECRET_STRING: ${{ secrets.GARMIN_SECRET_STRING }}
-        run: python source/sync_training.py --output private-data/data/activities.json --health-output private-data/data/health.json
+          GARMIN_SESSION_KEY: ${{ secrets.GARMIN_SESSION_KEY }}
+        run: python source/sync_training.py --output private-data/data/activities.json --health-output private-data/data/health.json --session private-data/state/garmin_session.enc
       - name: Publish only to private destination
-        if: steps.freshness.outputs.needed == 'true'
+        if: steps.export.outcome == 'success' || steps.export.outcome == 'failure'
         env:
           VISIBILITY_TOKEN: ${{ github.token }}
+          EXPORT_OUTCOME: ${{ steps.export.outcome }}
         run: |
           bash source/check_destination.sh
           cd private-data
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- data/activities.json data/health.json
+          if [[ -f state/garmin_session.enc ]]; then
+            git add -- state/garmin_session.enc
+          fi
+          if [[ "$EXPORT_OUTCOME" == success ]]; then
+            git add -- data/activities.json data/health.json
+          fi
           if git diff --cached --quiet; then
             echo "Snapshot unchanged"
           else
-            test -z "$(git diff --cached --name-only | grep -v -x -e data/activities.json -e data/health.json)"
+            test -z "$(git diff --cached --name-only | grep -v -x -e data/activities.json -e data/health.json -e state/garmin_session.enc)"
             git commit --quiet -m "Update private training snapshot"
             git push --quiet origin HEAD:main
             echo "Private snapshot synchronized"
           fi
+
+      - name: Report failed export
+        if: steps.export.outcome == 'failure'
+        run: exit 1
