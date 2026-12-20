@@ -1,11 +1,9 @@
 name: Sync private Garmin training
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/sync.yml']
   schedule:
     - cron: '37 21 * * *' # 06:37 JST
+    - cron: '17 9 * * *' # 18:17 JST, fallback only when today's snapshots are missing
 
 permissions:
   contents: read
@@ -16,7 +14,7 @@ concurrency:
 
 jobs:
   sync:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Diagnose Garmin authentication failure') || (github.event_name == 'schedule' && vars.ENABLE_DAILY_SYNC != 'false'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ENABLE_DAILY_SYNC != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -52,11 +50,23 @@ jobs:
           ssh-key: ${{ secrets.TRAINING_DATA_DEPLOY_KEY }}
           ssh-strict: true
           path: private-data
+      - name: Check whether evening fallback is needed
+        id: freshness
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          needed=true
+          if [[ "$SCHEDULE" == '17 9 * * *' ]]; then
+            needed=$(python source/sync_needed.py private-data)
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
       - name: Write private snapshot
+        if: steps.freshness.outputs.needed == 'true'
         env:
           GARMIN_SECRET_STRING: ${{ secrets.GARMIN_SECRET_STRING }}
         run: python source/sync_training.py --output private-data/data/activities.json --health-output private-data/data/health.json
       - name: Publish only to private destination
+        if: steps.freshness.outputs.needed == 'true'
         env:
           VISIBILITY_TOKEN: ${{ github.token }}
         run: |
