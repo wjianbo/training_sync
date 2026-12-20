@@ -232,3 +232,8 @@ activities.json
 
 health.json
 daily_suggestions.json
+
+
+/state/
+garmin_tokens.json
+*.enc
