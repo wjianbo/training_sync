@@ -1,7 +1,8 @@
 name: Sync private Garmin training
 on:
   workflow_dispatch:
-  # Scheduled requests paused pending validation of the new Garmin DI session.
+  schedule:
+    - cron: '37 21 * * *' # 06:37 JST the following day
 
 permissions:
   contents: read
